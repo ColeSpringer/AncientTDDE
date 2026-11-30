@@ -18,7 +18,7 @@ IMPORTS: dict[str, frozenset[str]] = {
 ASSETS: dict[str, tuple[str, ...]] = {
     "scenario": ("passive.per",),
     "game": ("runtime.xs",),
-    "probes": ("probe-heartbeat.xs", "probe-raider-purchases.xs"),
+    "probes": ("probe-heartbeat.xs", "probe-raider-purchases.xs", "probe-trade-crowding.xs"),
 }
 
 

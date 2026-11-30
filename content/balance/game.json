@@ -96,7 +96,8 @@
           "FIRE_SHIP",
           "FAST_FIRE_SHIP"
         ],
-        "cap": 2
+        "cap": 2,
+        "full_accuracy": true
       }
     },
     "siege": {

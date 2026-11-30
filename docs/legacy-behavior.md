@@ -71,6 +71,8 @@ The economy includes villagers gathering resources, market exchange, land trade
 carts, water trade cogs, garrisoned relics, population and castle purchases, and
 resource/King investments. Caravan is granted after five seconds (396–402),
 except the Huns probe disables it. Existing trade carts/cogs are tasked in 9–15.
+The original DAT gives carts and cogs a size and clearance of 0.05 tiles. The DE scenario
+sets them to 0.01 at lane initialization.
 Shop purchases create and task replacements. Each player starts with two
 automatic garrisoned relics (864–870). Relic purchases create three relics plus
 two monks, subject to the Gaia relic-area count condition. Extra-relic purchases

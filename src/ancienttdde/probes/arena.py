@@ -8,7 +8,13 @@ from AoE2ScenarioParser.datasets.units import UnitInfo
 from AoE2ScenarioParser.scenarios.aoe2_de_scenario import AoE2DEScenario
 
 from ancienttdde.models import Rect
-from ancienttdde.scenario.objects import OBJECTS, stock
+from ancienttdde.scenario.objects import (
+    OBJECTS,
+    TRADER_ATTRIBUTES,
+    TRADER_SIZE,
+    TRADER_UNITS,
+    stock,
+)
 from ancienttdde.scenario.triggers import Builder, TriggerHandle, effect
 
 # Each probe player's life marker is a Barracks: a Keep alone does not keep a player in the
@@ -55,6 +61,7 @@ FOOTPRINTS: dict[str, int] = {
     "bombard-tower": 1,
     "accursed-tower": 1,
     "blocker": 1,
+    "hay-stack": 1,
     "sign": 1,
     "life": 3,
 }
@@ -91,6 +98,15 @@ def tile_text(tile: tuple[int, int]) -> str:
     """Write a tile position the way probe instructions show it: (x,y)."""
     x, y = tile
     return f"({x},{y})"
+
+
+def fit_traders(player: int) -> str:
+    """XS statements that apply the game's trader size and clearance to a probe player."""
+    return "".join(
+        f"xsEffectAmount(cSetAttribute, {unit}, {int(attribute)}, {TRADER_SIZE}, {player}); "
+        for unit in TRADER_UNITS
+        for attribute in TRADER_ATTRIBUTES
+    )
 
 
 class Arena(Builder):

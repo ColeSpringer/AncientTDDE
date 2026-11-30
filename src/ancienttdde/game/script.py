@@ -37,7 +37,12 @@ from ancienttdde.game.messages import MESSAGES
 from ancienttdde.game.sites import RAIDER_MEDIA, SIEGE_ISLETS, SIEGE_ROWS, SiegeRows
 from ancienttdde.game.spawns import Spawned, center, purchase_spawns, spawned_population
 from ancienttdde.game.stock import Stock
-from ancienttdde.scenario.objects import display_name
+from ancienttdde.scenario.objects import (
+    TRADER_ATTRIBUTES,
+    TRADER_SIZE,
+    TRADER_UNITS,
+    display_name,
+)
 from ancienttdde.scenario.triggers import PIERCE
 
 # The siege's stages in game.siege_phase: 0 is none.
@@ -518,6 +523,11 @@ def render_prelude(
         cArmorStep=balance.endless.armor_step,
         cArmorLimit=ARMOR_LIMIT,
         cRaiderLineSize=line_size,
+        cRaiderMedia=len(RAIDER_MEDIA),
+        cTraderUnits=len(TRADER_UNITS),
+        cTraderAttributes=len(TRADER_ATTRIBUTES),
+        # The traders' size in hundredths of a tile: the prelude holds only integers.
+        cTraderSize100=round(100 * TRADER_SIZE),
         cSiegePurchase=siege.index if siege else 0,
         cSiegeRows=SIEGE_ROWS,
         cSiegePhaseWarning=SIEGE_PHASE_WARNING,
@@ -594,6 +604,11 @@ def render_prelude(
             for p in purchases
         ],
         "raiderCap": [0] + [interaction.raiders.kind(medium).cap for medium in RAIDER_MEDIA],
+        # The accuracy percent each medium's raider line takes, 0 to keep the units' own.
+        "raiderAccuracy": [0]
+        + [100 if interaction.raiders.kind(medium).full_accuracy else 0 for medium in RAIDER_MEDIA],
+        "traderUnit": list(TRADER_UNITS),
+        "traderAttribute": [int(attribute) for attribute in TRADER_ATTRIBUTES],
         # Indexed by medium * cRaiderLineSize + member. A shorter line ends in zeros.
         "raiderLine": [0] * line_size
         + [unit for line in lines for unit in line + (0,) * (line_size - len(line))],

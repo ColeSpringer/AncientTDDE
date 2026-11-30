@@ -14,6 +14,7 @@ from ancienttdde.common.credits import CREDIT, NAME
 from ancienttdde.common.data import asset_text
 from ancienttdde.common.worker import capture_stdout_for_errors
 from ancienttdde.probes import (
+    crowding,
     damage,
     income,
     payments,
@@ -118,6 +119,8 @@ BUILDERS: dict[ProbeId, Callable[[Arena, TriggerHandle], None]] = {
     ProbeId.SCRIPTS_ENEMY: scripts_enemy.build,
     ProbeId.TRADE_INCOME: income.build,
     ProbeId.TOWER_DAMAGE: damage.build,
+    ProbeId.TRADE_CROWDING: crowding.build,
+    ProbeId.TRADE_NEIGHBORS: crowding.build_neighbors,
 }
 
 
@@ -141,6 +144,8 @@ def construct_probe(root: Path, definition: ProbeDefinition, destination: Path) 
     init = initialize(arena)
     if definition.id == ProbeId.RAIDERS:
         scenario.xs_manager.add_script(xs_string=asset_text("probe-raider-purchases.xs"))
+    if definition.id == ProbeId.TRADE_CROWDING:
+        scenario.xs_manager.add_script(xs_string=asset_text("probe-trade-crowding.xs"))
     BUILDERS[definition.id](arena, init)
     populate_unused_players(arena, init)
     embed_passive_ai(scenario, range(1, 8))

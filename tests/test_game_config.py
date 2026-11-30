@@ -228,6 +228,8 @@ def test_reject_invalid_settings(tmp_path: Path, field: str, value: object) -> N
         (("interaction", "raiders", "naval", "unit"), "GALLEY", "GALLEY"),
         (("interaction", "raiders", "land", "line"), ["HUSSAR"], "LIGHT_CAVALRY"),
         (("interaction", "raiders", "land", "cap"), 0, "cap"),
+        (("interaction", "raiders", "naval", "full_accuracy"), 1, "full_accuracy"),
+        (("interaction", "raiders", "land", "full_accuracy"), "yes", "full_accuracy"),
         (("interaction", "siege", "trebuchets_per_row"), 3, "trebuchets_per_row"),
         (("interaction", "siege", "warning_seconds"), 0, "warning_seconds"),
         (("interaction", "siege", "buyer_cooldown"), 30, "buyer_cooldown"),
@@ -397,6 +399,14 @@ def test_raiders_are_melee_or_short_range_and_capped() -> None:
         UnitInfo[name].ID for name in ("FIRE_GALLEY", "FIRE_SHIP", "FAST_FIRE_SHIP")
     )
     assert not hasattr(raiders, "bonuses")
+
+
+def test_naval_raiders_always_hit_and_land_raiders_keep_their_accuracy() -> None:
+    from ancienttdde.game.config import load_balance
+
+    raiders = load_balance(ROOT / "content/balance/game.json").interaction.raiders
+    assert raiders.naval.full_accuracy is True
+    assert raiders.land.full_accuracy is False
 
 
 def test_raider_kinds_reject_unknown_media() -> None:

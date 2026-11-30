@@ -1,6 +1,7 @@
 """The probe suite, its shared test settings and its written instructions."""
 
 from ancienttdde.probes import (
+    crowding,
     damage,
     income,
     payments,
@@ -41,6 +42,8 @@ PROBES: tuple[ProbeDefinition, ...] = (
     scripts_enemy.DEFINITION,
     income.DEFINITION,
     damage.DEFINITION,
+    crowding.DEFINITION,
+    crowding.NEIGHBORS_DEFINITION,
 )
 
 

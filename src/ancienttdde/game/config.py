@@ -224,6 +224,8 @@ class RaiderKind:
     # The unit and its upgrades: a living cap counts them all, so upgrading frees no slot.
     line: tuple[str, ...]
     cap: int
+    # Every shot of the line lands. Fire ships otherwise miss traders of the original's size.
+    full_accuracy: bool = False
 
     @property
     def unit_id(self) -> int:
@@ -447,7 +449,12 @@ def raider_kind(raw: dict[str, object], medium: RaiderMedium) -> RaiderKind:
         if not isinstance(name, str) or name not in allowed or name in line:
             raise ValueError(f"Not a {medium} raider: {name}")
         line.append(name)
-    return RaiderKind(unit=unit, line=tuple(line), cap=integer(row, "cap", 1, 10))
+    accurate = row.get("full_accuracy", False)
+    if type(accurate) is not bool:
+        raise ValueError(f"The {medium} raiders' full_accuracy must be a boolean")
+    return RaiderKind(
+        unit=unit, line=tuple(line), cap=integer(row, "cap", 1, 10), full_accuracy=accurate
+    )
 
 
 def load_raiders(raw: dict[str, object]) -> Raiders:

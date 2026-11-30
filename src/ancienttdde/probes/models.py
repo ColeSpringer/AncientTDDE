@@ -17,6 +17,8 @@ class ProbeId(StrEnum):
     SCRIPTS_ENEMY = "scripts-enemy"
     TRADE_INCOME = "trade-income"
     TOWER_DAMAGE = "tower-damage"
+    TRADE_CROWDING = "trade-crowding"
+    TRADE_NEIGHBORS = "trade-neighbors"
 
 
 class Outcome(StrEnum):

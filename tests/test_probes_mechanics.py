@@ -445,7 +445,7 @@ def test_trade_income_routes_pair_each_trader_with_a_partner_at_a_known_distance
     triggers = triggers_by_name(snapshot)
     for building, trader in ((84, 128), (45, 17)):
         homes = units_of(snapshot, 1, building)
-        partners = units_of(snapshot, 0, building)
+        partners = units_of(snapshot, 2, building)
         assert len(homes) == 2 and len(partners) == 2
         assert all(p.get("capture_flag") == 0 for p in partners)
         traders = units_of(snapshot, 1, trader)
@@ -458,6 +458,7 @@ def test_trade_income_routes_pair_each_trader_with_a_partner_at_a_known_distance
                 if e["type"] == "task_object"
                 and e["attributes"]["selected_object_ids"] == [unit["reference_id"]]
             )
+            assert task["source_player"] == 1 and task["action_type"] == 0
             partner = next(
                 p for p in partners if p["reference_id"] == task["location_object_reference"]
             )
@@ -468,38 +469,220 @@ def test_trade_income_routes_pair_each_trader_with_a_partner_at_a_known_distance
         assert sorted(lengths) == [20, 46]
 
 
-def test_trade_income_raid_pairs_wait_for_their_pads(probe_suite: ProbeSuite) -> None:
+# Each raid pad's trigger, in the order the raids run, and the light cavalry (546) or fire
+# galley (1103) it sends against a P8 trade cart (128) or trade cog (17).
+INCOME_RAIDS = {
+    "income.raid.cart": [(546, 128)],
+    "income.raid.cog": [(1103, 17)],
+    "income.raid.small": [(546, 128), (1103, 17)],
+    "income.raid.accurate": [(1103, 17)],
+}
+AGGRESSIVE, NO_ATTACK = 0, 3
+
+
+def test_trade_income_raiders_hold_fire_until_their_pad_turns_them_aggressive(
+    probe_suite: ProbeSuite,
+) -> None:
     directory, _ = probe_suite
     snapshot = probe_snapshot(directory, "trade-income")
     triggers = triggers_by_name(snapshot)
-    for name, raider, victim in (("cart", 546, 128), ("cog", 1103, 17)):
-        [attacker] = units_of(snapshot, 1, raider)
-        prey = [u for u in units_of(snapshot, 8, victim)]
-        assert len(prey) == 1
-        [held] = [
+    units = {u["reference_id"]: u for u in snapshot["units"]}
+    attackers = [
+        u for u in snapshot["units"] if u["player_id"] == 1 and u["unit_const"] in (546, 1103)
+    ]
+    prey = [u for u in snapshot["units"] if u["player_id"] == 8 and u["unit_const"] in (128, 17)]
+    assert len(attackers) == len(prey) == 5
+    held = {
+        i
+        for e in triggers["probe.initialize"]["effects"]
+        if e["type"] == "change_object_stance" and e["attributes"]["attack_stance"] == NO_ATTACK
+        for i in attr_list(e["attributes"], "selected_object_ids")
+    }
+    assert {u["reference_id"] for u in attackers + prey} <= held
+    sent: list[int] = []
+    hunted: list[int] = []
+    for name, pairs in INCOME_RAIDS.items():
+        raid = triggers[name]
+        assert not raid["looping"]
+        assert [c["type"] for c in raid["conditions"]] == ["objects_in_area"]
+        player_effects = [e for e in raid["effects"] if e["attributes"].get("source_player") == 1]
+        kinds = [e["type"] for e in player_effects]
+        orders = [e["attributes"] for e in player_effects if e["type"] == "task_object"]
+        assert len(orders) == len(pairs)
+        for order, (raider, victim) in zip(orders, pairs, strict=True):
+            [attacker] = attr_list(order, "selected_object_ids")
+            target = attr_int(order, "location_object_reference")
+            assert (units[attacker]["unit_const"], units[target]["unit_const"]) == (raider, victim)
+            assert (units[attacker]["player_id"], units[target]["player_id"]) == (1, 8)
+            sent.append(attacker)
+            hunted.append(target)
+        # The pad turns its raiders aggressive, then orders the attacks.
+        freed = [
             e["attributes"]
-            for e in triggers["probe.initialize"]["effects"]
+            for e in raid["effects"]
             if e["type"] == "change_object_stance"
-            and e["attributes"]["selected_object_ids"] == [prey[0]["reference_id"]]
+            and e["attributes"]["attack_stance"] == AGGRESSIVE
         ]
-        assert held["attack_stance"] == 3
-        order = next(
-            e["attributes"]
-            for e in triggers[f"income.raid.{name}"]["effects"]
-            if e["type"] == "task_object"
+        assert sorted(i for f in freed for i in attr_list(f, "selected_object_ids")) == sorted(
+            sent[-len(pairs) :]
         )
-        assert order["selected_object_ids"] == [attacker["reference_id"]]
-        assert order["location_object_reference"] == prey[0]["reference_id"]
-        assert any(
-            c["type"] == "objects_in_area" for c in triggers[f"income.raid.{name}"]["conditions"]
-        )
-        assert (
-            math.dist(
-                (attacker["x"], attacker["y"]),
-                (prey[0]["x"], prey[0]["y"]),
+        assert kinds.index("change_object_stance") < kinds.index("task_object")
+    # Every raid has fresh raiders and fresh prey.
+    assert sorted(sent) == sorted(u["reference_id"] for u in attackers)
+    assert sorted(hunted) == sorted(u["reference_id"] for u in prey)
+
+
+def test_trade_income_raid_pairs_each_have_their_own_enclosure_or_pool(
+    probe_suite: ProbeSuite,
+) -> None:
+    from ancienttdde.map.geometry import flood, footprint
+
+    directory, _ = probe_suite
+    snapshot = probe_snapshot(directory, "trade-income")
+    terrain = {(i % 64, i // 64): tile[0] for i, tile in enumerate(tiles(snapshot))}
+    sizes = {857: 1, 84: 4, 45: 3}
+    blocked = {
+        cell
+        for u in snapshot["units"]
+        if u["unit_const"] in sizes
+        for cell in footprint(u, sizes[u["unit_const"]])
+    }
+    for kind, wet in ((128, False), (17, True)):
+        open_tiles = {cell for cell, t in terrain.items() if (t == 1) == wet} - blocked
+        raiders = [
+            (int(u["x"]), int(u["y"]))
+            for u in snapshot["units"]
+            if u["player_id"] == 1 and u["unit_const"] in (546, 1103)
+        ]
+        for prey in (
+            u for u in snapshot["units"] if u["player_id"] == 8 and u["unit_const"] == kind
+        ):
+            region = flood({(int(prey["x"]), int(prey["y"]))}, open_tiles)
+            assert len([r for r in raiders if r in region]) == 1
+            # Walled off from the trade routes, too.
+            assert not any(
+                (int(u["x"]), int(u["y"])) in region
+                for u in snapshot["units"]
+                if u["player_id"] == 1 and u["unit_const"] in (128, 17)
             )
-            <= 8
+
+
+def test_trade_income_each_cog_starts_the_same_patrol_when_its_raid_fires(
+    probe_suite: ProbeSuite,
+) -> None:
+    directory, _ = probe_suite
+    snapshot = probe_snapshot(directory, "trade-income")
+    triggers = triggers_by_name(snapshot)
+    units = {u["reference_id"]: u for u in snapshot["units"]}
+    cogs = {u["reference_id"] for u in units_of(snapshot, 8, 17)}
+    patrols = [
+        (name, index, e["attributes"])
+        for name, trigger in triggers.items()
+        for index, e in enumerate(trigger["effects"])
+        if e["type"] == "task_object" and e["attributes"]["source_player"] == 8
+    ]
+    assert sorted(name for name, _, _ in patrols) == [
+        "income.raid.accurate",
+        "income.raid.cog",
+        "income.raid.small",
+    ]
+    patrolling: set[int] = set()
+    positions: set[tuple[float, float, float, float]] = set()
+    for name, index, patrol in patrols:
+        assert patrol["action_type"] == 2
+        [reference] = attr_list(patrol, "selected_object_ids")
+        patrolling.add(reference)
+        cog = units[reference]
+        [attack] = [
+            e["attributes"]
+            for e in triggers[name]["effects"][index + 1 :]
+            if e["type"] == "task_object"
+            and e["attributes"]["source_player"] == 1
+            and e["attributes"]["location_object_reference"] == reference
+        ]
+        [attacker] = attr_list(attack, "selected_object_ids")
+        galley = units[attacker]
+        destination = (attr_int(patrol, "location_x") + 0.5, attr_int(patrol, "location_y") + 0.5)
+        assert math.dist(destination, (cog["x"], cog["y"])) >= 5
+        positions.add(
+            (
+                cog["x"] - galley["x"],
+                cog["y"] - galley["y"],
+                destination[0] - galley["x"],
+                destination[1] - galley["y"],
+            )
         )
+    assert patrolling == cogs
+    assert len(positions) == 1
+
+
+def test_trade_income_later_raids_shrink_p8s_traders_and_aim_only_raid_threes_galley(
+    probe_suite: ProbeSuite,
+) -> None:
+    import re
+
+    from ancienttdde.scenario.objects import TRADER_ATTRIBUTES, TRADER_SIZE, TRADER_UNITS
+
+    directory, _ = probe_suite
+    triggers = triggers_by_name(probe_snapshot(directory, "trade-income"))
+    calls: dict[str, str] = {}
+    for name in INCOME_RAIDS:
+        effects = triggers[name]["effects"]
+        scripts = [
+            attr_text(e["attributes"], "message") for e in effects if e["type"] == "script_call"
+        ]
+        calls[name] = "".join(scripts)
+        if scripts:
+            kinds = [e["type"] for e in effects]
+            assert kinds.index("script_call") < kinds.index("task_object")
+    setting = re.compile(r"xsEffectAmount\(cSetAttribute, (\d+), (\d+), ([\d.]+), (\d)\);")
+    # Raid 1 measures the stock baseline.
+    assert not setting.search(calls["income.raid.cart"] + calls["income.raid.cog"])
+    small = setting.findall(calls["income.raid.small"])
+    assert sorted((int(u), int(a), int(p)) for u, a, _, p in small) == sorted(
+        (unit, int(attribute), 8) for unit in TRADER_UNITS for attribute in TRADER_ATTRIBUTES
+    )
+    assert all(float(v) == pytest.approx(TRADER_SIZE) for _, _, v, _ in small)
+    assert not setting.search(calls["income.raid.accurate"])
+    accurate = triggers["income.raid.accurate"]["effects"]
+    [order] = [
+        e for e in accurate if e["type"] == "task_object" and e["attributes"]["source_player"] == 1
+    ]
+    [(name, change)] = [
+        (name, e)
+        for name in INCOME_RAIDS
+        for e in triggers[name]["effects"]
+        if e["type"] == "modify_object_attribute"
+    ]
+    assert name == "income.raid.accurate"
+    assert accurate.index(change) < accurate.index(order)
+    assert change["attributes"]["source_player"] == 1
+    assert change["attributes"]["selected_object_ids"] == order["attributes"]["selected_object_ids"]
+    assert change["attributes"]["object_attributes"] == 11  # Accuracy percent.
+    assert change["attributes"]["operation"] == SET
+    assert change["attributes"]["quantity"] == 100
+
+
+@pytest.mark.parametrize(("raid", "prey_types"), [("small", (128, 17)), ("accurate", (17,))])
+def test_trade_income_checks_live_small_targets_after_applying_attributes(
+    probe_suite: ProbeSuite, raid: str, prey_types: tuple[int, ...]
+) -> None:
+    directory, _ = probe_suite
+    triggers = triggers_by_name(probe_snapshot(directory, "trade-income"))
+    effects = triggers[f"income.raid.{raid}"]["effects"]
+    first_order = next(i for i, e in enumerate(effects) if e["type"] == "task_object")
+    scripts = [
+        attr_text(e["attributes"], "message")
+        for e in effects[:first_order]
+        if e["type"] == "script_call"
+    ]
+    if raid == "small":
+        assert "xsEffectAmount(" in scripts[0]
+    for prey in prey_types:
+        [check] = [s for s in scripts if f"xsGetPlayerUnitIds(8, {prey}, -1)" in s]
+        assert "xsGetUnitPosition(" in check
+        assert "xsGetUnitAttribute(unit, cUnitSizeX)" in check
+        assert "xsChatData(" in check
 
 
 def test_tower_damage_lines_up_one_tower_of_each_kind_with_its_own_target_spot(
@@ -609,3 +792,331 @@ def test_the_damage_probe_uses_the_games_accursed_tower_pierce() -> None:
     from ancienttdde.probes.damage import ACCURSED_PIERCE
 
     assert ACCURSED_PIERCE == load_balance(ROOT / "content/balance/game.json").towers.special_pierce
+
+
+# Each medium's endpoint building, its footprint, and the trader the probe places.
+CROWDING_MEDIA = {"land": (84, 4, 128), "water": (45, 3, 17)}
+CROWDING_STARTS = [f"crowding.{m}.{s}" for m in CROWDING_MEDIA for s in ("stock", "small")]
+
+
+def crowding_rows(snapshot: ScenarioSnapshot, building: int) -> tuple[list[MapUnit], list[MapUnit]]:
+    """One medium's north and south rows, west to east."""
+    placed = [u for u in snapshot["units"] if u["unit_const"] == building]
+    homes = sorted((u for u in placed if u["y"] < 32), key=lambda u: u["x"])
+    partners = sorted((u for u in placed if u["y"] >= 32), key=lambda u: u["x"])
+    return homes, partners
+
+
+def crowding_partner(snapshot: ScenarioSnapshot, building: int) -> MapUnit:
+    """The partner straight across from P1's home."""
+    homes, partners = crowding_rows(snapshot, building)
+    [home] = [u for u in homes if u["player_id"] == 1]
+    [partner] = [u for u in partners if u["x"] == home["x"]]
+    return partner
+
+
+@pytest.mark.parametrize("medium", list(CROWDING_MEDIA))
+def test_trade_neighbors_starts_three_crowds_on_touching_routes_in_one_trigger(
+    probe_suite: ProbeSuite, medium: str
+) -> None:
+    directory, manifest = probe_suite
+    assert any(probe["id"] == "trade-neighbors" for probe in manifest["probes"])
+    snapshot = probe_snapshot(directory, "trade-neighbors")
+    start = triggers_by_name(snapshot)["neighbors.start"]
+    assert not start["looping"]
+    [timer] = start["conditions"]
+    assert timer["type"] == "timer" and timer["attributes"]["timer"] == 2
+
+    orders = [e["attributes"] for e in start["effects"] if e["type"] == "task_object"]
+    assert len(orders) == 6
+    building, footprint, trader = CROWDING_MEDIA[medium]
+    homes, partners = crowding_rows(snapshot, building)
+    assert len(homes) == len(partners) == 7
+    assert [p["x"] for p in partners] == [h["x"] for h in homes]
+    assert all(b["x"] - a["x"] == footprint for a, b in zip(partners, partners[1:], strict=False))
+    for player, index in ((2, 2), (1, 3), (3, 4)):
+        [home] = units_of(snapshot, player, building)
+        assert home == homes[index]
+        target = partners[index]
+        assert target["player_id"] != player
+        traders = {u["reference_id"] for u in units_of(snapshot, player, trader)}
+        assert len(traders) == 80
+        [order] = [
+            order
+            for order in orders
+            if order["source_player"] == player
+            and order["location_object_reference"] == target["reference_id"]
+        ]
+        assert order["action_type"] == 0
+        assert set(attr_list(order, "selected_object_ids")) == traders
+
+
+def test_trade_neighbors_fits_and_allies_each_trading_player_before_departure(
+    probe_suite: ProbeSuite,
+) -> None:
+    import re
+
+    directory, manifest = probe_suite
+    assert any(probe["id"] == "trade-neighbors" for probe in manifest["probes"])
+    snapshot = probe_snapshot(directory, "trade-neighbors")
+    triggers = triggers_by_name(snapshot)
+    init = triggers["probe.initialize"]
+    assert init["id"] < triggers["neighbors.start"]["id"]
+    research = {
+        (e["attributes"]["source_player"], e["attributes"]["technology"])
+        for e in init["effects"]
+        if e["type"] == "research_technology"
+    }
+    assert research == {(player, technology) for player in (1, 2, 3) for technology in (48, 101)}
+    allies = {
+        frozenset(
+            (attr_int(e["attributes"], "source_player"), attr_int(e["attributes"], "target_player"))
+        )
+        for e in init["effects"]
+        if e["type"] == "change_diplomacy"
+        and e["attributes"]["diplomacy"] == 0
+        and e["attributes"]["mutual_diplomacy"] == 1
+    }
+    assert {frozenset(pair) for pair in ((2, 4), (1, 5), (3, 6))} <= allies
+    calls = "".join(
+        attr_text(e["attributes"], "message") for e in init["effects"] if e["type"] == "script_call"
+    )
+    sizes = re.findall(r"xsEffectAmount\(cSetAttribute, (\d+), (\d+), 0\.01, (\d+)\)", calls)
+    assert {(int(unit), int(attr), int(player)) for unit, attr, player in sizes} == {
+        (unit, attr, player)
+        for player in (1, 2, 3)
+        for unit in (17, 128, 204)
+        for attr in (3, 4, 200, 201)
+    }
+
+
+@pytest.mark.parametrize("medium", list(CROWDING_MEDIA))
+def test_trade_crowding_rows_touch_with_p1_in_the_middle(
+    probe_suite: ProbeSuite, medium: str
+) -> None:
+    building, size, _ = CROWDING_MEDIA[medium]
+    directory, _ = probe_suite
+    snapshot = probe_snapshot(directory, "trade-crowding")
+    homes, partners = crowding_rows(snapshot, building)
+    # One home per owner: P1's sits between passive neighbours, so its return trip is certain.
+    assert [u["player_id"] for u in homes] == [8, 3, 4, 1, 5, 6, 7]
+    assert [u["player_id"] for u in partners] == [2] * 7
+    for row in (homes, partners):
+        assert len({u["y"] for u in row}) == 1
+        assert [b["x"] - a["x"] for a, b in zip(row, row[1:], strict=False)] == [size] * 6
+    # Each partner faces a home across the strip. The map's edges close the rows' backs, so a
+    # trader reaches only their inner faces, as in the game.
+    assert [u["x"] for u in partners] == [u["x"] for u in homes]
+    assert homes[0]["y"] - size / 2 == 0 and partners[0]["y"] + size / 2 == 64
+    assert all(u.get("capture_flag") == 0 for u in partners)
+    protected = {
+        i
+        for t in snapshot["triggers"]
+        for e in t["effects"]
+        if e["type"] == "disable_unit_attackable"
+        for i in attr_list(e["attributes"], "selected_object_ids")
+    }
+    assert {u["reference_id"] for u in homes + partners} <= protected
+
+
+def test_trade_crowding_start_pads_send_only_their_mediums_traders_to_p1s_partner(
+    probe_suite: ProbeSuite,
+) -> None:
+    directory, _ = probe_suite
+    snapshot = probe_snapshot(directory, "trade-crowding")
+    triggers = triggers_by_name(snapshot)
+    placed: set[int] = set()
+    for medium, (building, _, trader) in CROWDING_MEDIA.items():
+        [home] = units_of(snapshot, 1, building)
+        partner = crowding_partner(snapshot, building)
+        traders = units_of(snapshot, 1, trader)
+        # A crowd waits near its own home until a start pad sends it across.
+        assert len(traders) == 80
+        assert all(abs(u["y"] - home["y"]) < 10 for u in traders)
+        crowd = {u["reference_id"] for u in traders}
+        placed |= crowd
+        for size in ("stock", "small"):
+            name = f"crowding.{medium}.{size}"
+            start = triggers[name]
+            assert not start["looping"]
+            assert [c["type"] for c in start["conditions"]] == ["objects_in_area"]
+            [task] = [e["attributes"] for e in start["effects"] if e["type"] == "task_object"]
+            assert task["source_player"] == 1 and task["action_type"] == 0
+            assert set(attr_list(task, "selected_object_ids")) == crowd
+            assert task["location_object_reference"] == partner["reference_id"]
+            # Each run is a fresh start: the pad switches the other start pads off.
+            stopped = {
+                attr_int(e["attributes"], "trigger_id")
+                for e in start["effects"]
+                if e["type"] == "deactivate_trigger"
+            }
+            assert stopped == {triggers[other]["id"] for other in CROWDING_STARTS if other != name}
+    # Nothing else orders the placed traders, so the other medium stays put.
+    for name, trigger in triggers.items():
+        if name not in CROWDING_STARTS:
+            for e in trigger["effects"]:
+                assert not set(attr_list(e["attributes"], "selected_object_ids")) & placed
+
+
+def test_trade_crowding_start_pads_have_separate_entrances_from_the_kings(
+    probe_suite: ProbeSuite,
+) -> None:
+    from ancienttdde.map.geometry import cells, flood, neighbors
+
+    directory, _ = probe_suite
+    snapshot = probe_snapshot(directory, "trade-crowding")
+    triggers = triggers_by_name(snapshot)
+    pads: list[set[tuple[int, int]]] = []
+    for name in CROWDING_STARTS:
+        [gate] = triggers[name]["conditions"]
+        area = gate["attributes"]
+        pads.append(
+            cells(
+                (
+                    attr_int(area, "area_x1"),
+                    attr_int(area, "area_y1"),
+                    attr_int(area, "area_x2"),
+                    attr_int(area, "area_y2"),
+                )
+            )
+        )
+    [south_edge] = {max(y for _, y in pad) for pad in pads}
+    walls = {(int(u["x"]), int(u["y"])) for u in units_of(snapshot, 0, 857)}
+    land = {(i % 64, i // 64) for i, tile in enumerate(tiles(snapshot)) if tile[0] not in (1, 22)}
+    kings = {(int(u["x"]), int(u["y"])) for u in units_of(snapshot, 1, KING)}
+    approach = flood(kings, land - walls - set().union(*pads))
+    for pad in pads:
+        borders = {n for cell in pad for n in neighbors(cell) if n not in pad}
+        assert {n for n in borders if n[1] <= south_edge} <= walls
+        assert {n for n in borders if n[1] > south_edge} <= approach
+
+
+def test_trade_crowding_small_pads_set_size_and_clearance_to_one_hundredth_before_trade(
+    probe_suite: ProbeSuite,
+) -> None:
+    import re
+
+    from ancienttdde.scenario.objects import TRADER_ATTRIBUTES, TRADER_UNITS
+
+    directory, _ = probe_suite
+    triggers = triggers_by_name(probe_snapshot(directory, "trade-crowding"))
+    size = re.compile(r"xsEffectAmount\(cSetAttribute, (\d+), (\d+), ([\d.]+), 1\);")
+    for medium in CROWDING_MEDIA:
+        small = triggers[f"crowding.{medium}.small"]
+        kinds = [e["type"] for e in small["effects"]]
+        assert kinds.index("script_call") < kinds.index("task_object")
+        [message] = [
+            attr_text(e["attributes"], "message")
+            for e in small["effects"]
+            if e["type"] == "script_call"
+        ]
+        calls = size.findall(message)
+        assert sorted((int(u), int(a)) for u, a, _ in calls) == sorted(
+            (unit, int(attribute)) for unit in TRADER_UNITS for attribute in TRADER_ATTRIBUTES
+        )
+        assert all(float(value) == pytest.approx(0.01) for _, _, value in calls)
+        stock = triggers[f"crowding.{medium}.stock"]
+        assert not any(
+            size.search(attr_text(e["attributes"], "message"))
+            for e in stock["effects"]
+            if e["type"] == "script_call"
+        )
+
+
+def test_trade_crowding_more_traders_pad_sends_each_batch_from_its_pocket(
+    probe_suite: ProbeSuite,
+) -> None:
+    directory, _ = probe_suite
+    snapshot = probe_snapshot(directory, "trade-crowding")
+    triggers = triggers_by_name(snapshot)
+    names = variable_names(snapshot)
+    more = triggers["crowding.more"]
+    assert more["looping"]
+    payment = next(c["attributes"] for c in more["conditions"] if c["type"] == "objects_in_area")
+    assert payment["quantity"] == 1 and payment["object_list"] == KING
+    # It waits for a start pad and for the last batch to be sent.
+    assert variable_conditions(more, names) == {
+        ("crowding.medium", LARGER): 0,
+        ("crowding.more.wait", EQUAL): 0,
+    }
+    assert any(
+        "ancientCrowdingMore(" in attr_text(e["attributes"], "message")
+        for e in more["effects"]
+        if e["type"] == "script_call"
+    )
+    assert any(
+        e["type"] == "remove_object" and e["attributes"]["object_list_unit_id"] == KING
+        for e in more["effects"]
+    )
+    # The batch is sent a second or more after the script creates it, by its medium's trigger.
+    clock = triggers["crowding.more.clock"]
+    assert variable_conditions(clock, names) == {("crowding.more.wait", LARGER): 1}
+    assert variable_effects(clock, names) == {("crowding.more.wait", SUBTRACT): 1}
+    assert variable_effects(more, names)[("crowding.more.wait", SET)] > 2
+    for code, (medium, (building, _, trader)) in enumerate(CROWDING_MEDIA.items(), 1):
+        send = triggers[f"crowding.more.{medium}"]
+        assert variable_conditions(send, names) == {
+            ("crowding.medium", EQUAL): code,
+            ("crowding.more.wait", EQUAL): 1,
+        }
+        assert variable_effects(send, names) == {("crowding.more.wait", SET): 0}
+        [task] = [e["attributes"] for e in send["effects"] if e["type"] == "task_object"]
+        assert task["object_list_unit_id"] == trader
+        assert (
+            task["location_object_reference"]
+            == crowding_partner(snapshot, building)["reference_id"]
+        )
+        # The pocket beside the home row, away from the placed crowd.
+        assert attr_int(task, "area_y2") < 10
+
+
+def flood_diagonal(
+    start: tuple[int, int], open_tiles: set[tuple[int, int]]
+) -> set[tuple[int, int]]:
+    """Every open tile reachable from start, stepping diagonally as well as straight."""
+    seen = {start} & open_tiles
+    pending = list(seen)
+    while pending:
+        x, y = pending.pop()
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                cell = (x + dx, y + dy)
+                if cell in open_tiles and cell not in seen:
+                    seen.add(cell)
+                    pending.append(cell)
+    return seen
+
+
+@pytest.mark.parametrize(("medium", "marker"), [("land", 24), ("water", 22)])
+def test_trade_crowding_diagonal_stretches_close_their_strip_at_corners_only(
+    probe_suite: ProbeSuite, medium: str, marker: int
+) -> None:
+    """A trader can reach the marked tile beyond its strip's diagonal stretch only by passing
+    between two corners of it: the walls case orders one there."""
+    from ancienttdde.map.geometry import flood, footprint
+
+    building, size, _ = CROWDING_MEDIA[medium]
+    directory, _ = probe_suite
+    snapshot = probe_snapshot(directory, "trade-crowding")
+    terrain = {(i % 64, i // 64): tile[0] for i, tile in enumerate(tiles(snapshot))}
+    # Hay Stacks fill their tile. Markets and docks fill their footprints.
+    sizes = {857: 1} | {b: s for b, s, _ in CROWDING_MEDIA.values()}
+    blocked = {
+        cell
+        for u in snapshot["units"]
+        if u["unit_const"] in sizes
+        for cell in footprint(u, sizes[u["unit_const"]])
+    }
+    water = {1, 22, 23}
+    passable = {
+        cell
+        for cell, kind in terrain.items()
+        if (kind in water) == (medium == "water") and cell not in blocked
+    }
+    [target] = [cell for cell, kind in terrain.items() if kind == marker]
+    homes, _ = crowding_rows(snapshot, building)
+    [home] = [u for u in homes if u["player_id"] == 1]
+    face = (int(home["x"]), int(home["y"] + size / 2))
+    assert face in passable
+    assert target not in flood({face}, passable)
+    assert target in flood_diagonal(face, passable)

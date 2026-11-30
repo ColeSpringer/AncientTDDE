@@ -160,6 +160,38 @@ def test_prelude_lists_tower_access_from_the_tower_families() -> None:
     assert 'if (index == 2) return ("Bombard Tower");' in text.split("string towerName")[1]
 
 
+def test_prelude_lists_the_trader_sizes_and_each_mediums_raider_accuracy() -> None:
+    from dataclasses import replace
+
+    from ancienttdde.common.data import asset_text
+    from ancienttdde.game.script import render_prelude
+
+    text = prelude()
+    # Empty and loaded trade carts and the trade cog, and their size and clearance attributes.
+    assert filled(text, "traderUnit") == {0: 128, 1: 204, 2: 17}
+    assert filled(text, "traderAttribute") == {0: 3, 1: 4, 2: 200, 3: 201}
+    assert "const int cTraderUnits = 3;" in text
+    assert "const int cTraderAttributes = 4;" in text
+    # The prelude stores the 0.01-tile box in hundredths.
+    assert "const int cTraderSize100 = 1;" in text
+    # By medium: none, land, naval. Only the naval raiders always hit.
+    assert filled(text, "raiderAccuracy") == {0: 0, 1: 0, 2: 100}
+    assert "const int cRaiderMedia = 2;" in text
+    balance, lanes, shop, profiles = content()
+    raiders = balance.interaction.raiders
+    accurate = replace(
+        balance,
+        interaction=replace(
+            balance.interaction,
+            raiders=replace(raiders, land=replace(raiders.land, full_accuracy=True)),
+        ),
+    )
+    text = render_prelude(accurate, lanes, shop, profiles, stock(), keeper(), siege_rows())
+    assert filled(text, "raiderAccuracy") == {0: 0, 1: 100, 2: 100}
+    # The editor's XS checker lacks DE's clearance constants, so the runtime reads the table.
+    assert "cClearanceSize" not in asset_text("runtime.xs")
+
+
 def test_prelude_names_the_bombard_tower_research() -> None:
     from AoE2ScenarioParser.datasets.techs import TechInfo
 
@@ -508,6 +540,7 @@ def test_raider_table_gives_listed_civilizations_their_own_counts() -> None:
         "ai_departures",
         "no_humans",
         "initialize",
+        "trader_sizes",
         "solo",
         "defeat",
         "simultaneous",

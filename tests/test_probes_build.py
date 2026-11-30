@@ -35,6 +35,8 @@ def test_suite_builds_self_contained_solo_scenarios(probe_suite: ProbeSuite) -> 
         "scripts-enemy",
         "trade-income",
         "tower-damage",
+        "trade-crowding",
+        "trade-neighbors",
     }
     for probe in manifest["probes"]:
         snapshot = probe_snapshot(directory, probe["id"])
@@ -161,10 +163,13 @@ def test_every_active_player_survives_game_start_and_unused_slots_cannot_act(
             u for u in snapshot["units"] if u.get("caption_string", "").startswith("Start marker:")
         ]
         expected = {2, 3, 4, 5, 6, 7}
-        if probe["id"] == "trade":
+        if probe["id"] in {"trade", "trade-income"}:
             expected.remove(2)
         if probe["id"] in {"payments", "towers", "scripts-enemy", "tower-damage"}:
             expected.add(8)
+        # Each passive slot owns at least one market and dock in the crowded rows.
+        if probe["id"] in {"trade-crowding", "trade-neighbors"}:
+            expected.clear()
         assert {u["player_id"] for u in markers} == expected
         # A King cannot attack, build, gather or be converted, so no enclosure is needed.
         assert all(u["unit_const"] == KING for u in markers)
@@ -290,6 +295,8 @@ def test_probe_inspection_rejects_buildings_off_their_footprint_grid(
         "scripts-enemy",
         "trade-income",
         "tower-damage",
+        "trade-crowding",
+        "trade-neighbors",
     ],
 )
 def test_explicit_selected_units_use_their_real_owner_filter(
@@ -463,6 +470,47 @@ def test_results_require_real_run_metadata_and_survive_rebuild(
     assert row["runs"][-1]["status"] == "fail"
     assert row["runs"][-1]["scenario_sha256"]
     assert all(c["runs"] == [] for c in cases if c["id"] != "payments.excess")
+
+
+@pytest.mark.parametrize("recorded", [False, True])
+def test_rebuild_updates_a_changed_case_list_only_without_observations(
+    payments_suite: Path, tmp_path: Path, recorded: bool
+) -> None:
+    from ancienttdde.common.data import write_json
+    from ancienttdde.probes.build import build_probes
+    from ancienttdde.probes.results import case_ids, read_results, record_result
+    from ancienttdde.probes.suite import read_manifest
+
+    directory = tmp_path / "payments"
+    shutil.copytree(payments_suite, directory)
+    manifest_path = directory / "manifest.json"
+    results_path = directory / "results.json"
+    if recorded:
+        record_result(
+            directory,
+            "payments.excess",
+            "pass",
+            game_build="test-fixture",
+            tester="pytest",
+            notes="Synthetic observation.",
+        )
+    manifest = read_manifest(manifest_path)
+    expected = case_ids(manifest)
+    results = read_results(directory, expected)
+    [probe] = manifest["probes"]
+    assert probe["case_ids"].pop() == results["cases"].pop()["id"]
+    write_json(manifest_path, manifest)
+    write_json(results_path, results)
+
+    if recorded:
+        before = results_path.read_bytes()
+        with pytest.raises(ValueError, match="Recorded results.*Choose another output"):
+            build_probes(ROOT, directory, only=["payments"])
+        assert results_path.read_bytes() == before
+    else:
+        build_probes(ROOT, directory, only=["payments"])
+        assert case_ids(read_manifest(manifest_path)) == expected
+        assert all(not c["runs"] for c in read_results(directory, expected)["cases"])
 
 
 def test_a_suite_is_not_rebuilt_in_place_with_a_different_selection(

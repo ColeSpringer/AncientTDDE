@@ -54,10 +54,17 @@ def build_probes(root: Path, output: Path | None = None, *, only: list[str] | No
     previous = recorded_selection(directory)
     if previous is not None and previous != [p.id.value for p in definitions]:
         raise ValueError("Existing probe suite uses a different selection. Choose another output")
-    inputs = current_inputs(root)
     existing = None
     if (directory / "results.json").exists():
-        existing = read_results(directory, [c.id for p in definitions for c in p.cases])
+        expected = [c.id for p in definitions for c in p.cases]
+        existing = read_results(directory, expected=None)
+        if [c["id"] for c in existing["cases"]] != expected:
+            if any(c["runs"] for c in existing["cases"]):
+                raise ValueError(
+                    "Recorded results cover a different case list. Choose another output"
+                )
+            existing = None
+    inputs = current_inputs(root)
     directory.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix="ancienttdde-probes-", dir=directory.parent) as temporary:
         staging = Path(temporary)

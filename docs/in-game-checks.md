@@ -201,6 +201,8 @@ victory: P<n>") comes from DE: record the wave and the lobby layout.
   holds the pad until a monk collects it.
 - An Armenian lane finds a free relic in one of its monasteries, and a Saxon lane's towers
   and Accursed Towers fire one arrow of their own after Castle Age.
+- Late in a run, check that carts and cogs keep trading through the touching markets and
+  docks. Their collision size and clearance are 0.01 tiles and their sprites look the same.
 - The trade-income probe's routes are short. `trade_gold_per_trip` is the least a trip
   brought on the game map (110, and one civilization brought 137). Record a cart's and a
   cog's amount for other civilizations.
@@ -244,6 +246,10 @@ victory: P<n>") comes from DE: record the wave and the lobby layout.
 - Raiders arrive below their market or dock, walk clear, fight rival traders and raiders,
   and cannot leave their trade area. The third raider of a kind is refused (a fourth for
   the listed civilizations) and upgraded fire ships still count.
+- Check that fire ships kill small cogs in about the stock cog's time in `trade-income`
+  Raid 1. Use the small-cog times when the raid chat confirms their 0.01 size. If the
+  confirmed cog times from Raids 1 and 2 match, turn off `full_accuracy` for naval raiders
+  in `content/balance/game.json`.
 - Kings, markets, docks, life Outposts and yurts cannot be attacked, including from the
   channel edge by fire galleys.
 - Siege: 20 Kings whatever the player count. After the countdown two unpacked trebuchets
@@ -292,6 +298,12 @@ each case's action, expected observation and test settings. Record each observat
 `uv run ancienttdde probe record`. Rebuilding keeps recorded results.
 `content/probes/observations.json` archives earlier results together with their schema-1
 probe manifests. Nothing reads it.
+
+Compare stock and small traders at touching markets and docks with the `trade-crowding` probe.
+
+```bash
+uv run ancienttdde probe --only trade-crowding --output .build/trade-crowding
+```
 
 The `trade-income` and `tower-damage` probes measure what `docs/balance.md` assumes: how
 trade gold grows with route length, raider kill times, tower kill times per enemy kind and

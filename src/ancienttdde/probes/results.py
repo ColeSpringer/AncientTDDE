@@ -31,8 +31,8 @@ def case_ids(manifest: ProbeManifest) -> list[str]:
     return [case_id for probe in manifest["probes"] for case_id in probe["case_ids"]]
 
 
-def read_results(directory: Path, expected: list[str]) -> ProbeResults:
-    """Read recorded observations, which must cover the expected case IDs in order."""
+def read_results(directory: Path, expected: list[str] | None) -> ProbeResults:
+    """Read observations for distinct cases, requiring the given order when supplied."""
     value = read_object(project_path(directory, "results.json"))
     if type(value.get("schema_version")) is not int or value["schema_version"] != 1:
         raise ValueError("Unsupported probe results schema")
@@ -55,7 +55,8 @@ def read_results(directory: Path, expected: list[str]) -> ProbeResults:
                 )
             )
         cases.append(CaseResults(id=text_field(row, "id"), runs=runs))
-    if [c["id"] for c in cases] != expected:
+    ids = [c["id"] for c in cases]
+    if len(set(ids)) != len(ids) or (expected is not None and ids != expected):
         raise ValueError("Probe results must cover the current case list exactly once")
     return ProbeResults(schema_version=1, cases=cases)
 

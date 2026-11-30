@@ -89,6 +89,7 @@ void xsEffectAmount(int effect, int unit, int attribute, float amount, int playe
 constexpr int cArmor = 8;
 constexpr int cAttack = 9;
 constexpr int cMovementSpeed = 5;
+constexpr int cAccuracyPercent = 11;
 constexpr int cMaxRange = 12;
 float xsGetObjectAttribute(int player, int object, int attribute, int = -1) {
     if (object != 598 || attribute != cHitpoints) { std::cerr << "Unexpected object attribute\n"; std::exit(1); }
@@ -473,6 +474,16 @@ bool attributeSet(int player, int unit, int attribute, float amount) {
     for (auto &a : applied) if (a.player == player && a.unit == unit && a.attribute == attribute && a.effect == cSetAttribute && a.amount == amount) return true;
     return false;
 }
+// The same for a fraction the XS works out in floating point: within a ten-thousandth.
+bool attributeNear(int player, int unit, int attribute, float amount) {
+    for (auto &a : applied) if (a.player == player && a.unit == unit && a.attribute == attribute && a.effect == cSetAttribute && std::fabs(a.amount - amount) < 0.0001f) return true;
+    return false;
+}
+// Whether the XS changed an attribute of a player's definition of a unit at all.
+bool attributeChanged(int player, int unit, int attribute) {
+    for (auto &a : applied) if (a.player == player && a.unit == unit && a.attribute == attribute) return true;
+    return false;
+}
 // The pierce armor the XS set outright on the enemy's definition of a unit, or -1.
 int armorSet(int unit) {
     int armor = -1;
@@ -550,6 +561,24 @@ int main(int argc, char** argv) {
         start({1}); for(int n=0;n<200;++n) tick(true);
         require(grants[1]==1, "Initialization was repeated");
         require(lane(1,fLives)==cLives, "Initialization or ordinary ticks changed lives");
+    } else if(test=="trader_sizes") {
+        // Every human lane's trade carts, empty or loaded, and trade cogs get the smaller
+        // size and clearance. Naval raiders get full accuracy. The land raiders and
+        // every computer and closed slot keep DE's own.
+        lobby({1,3}, 6);
+        for (int p : {1, 3}) {
+            for (int unit : {128, 204, 17})
+                for (int attribute : {3, 4, 200, 201})
+                    require(attributeNear(p, unit, attribute, 0.01f), "A human lane's trader missed the 0.01 size or clearance");
+            for (int unit : {1103, 529, 532})
+                require(attributeSet(p, unit, cAccuracyPercent, 100.0f), "A human lane's naval raider kept DE's accuracy");
+            for (int unit : {546, 441, 1707})
+                require(!attributeChanged(p, unit, cAccuracyPercent), "A land raider's accuracy was changed");
+        }
+        for (int p : {2, 4, 5, 6, 7})
+            for (int unit : {128, 204, 17, 1103, 529, 532})
+                for (int attribute : {3, 4, 200, 201, cAccuracyPercent})
+                    require(!attributeChanged(p, unit, attribute), "A computer or closed slot's units were changed");
     } else if(test=="solo") {
         start({7}); advanceTo(sBoss);
         require(phase()!=sVictory, "Early solo victory");

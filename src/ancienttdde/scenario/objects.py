@@ -7,9 +7,22 @@ from AoE2ScenarioParser.datasets.heroes import HeroInfo
 from AoE2ScenarioParser.datasets.other import OtherInfo
 from AoE2ScenarioParser.datasets.support.info_dataset_base import InfoDatasetBase
 from AoE2ScenarioParser.datasets.techs import TechInfo
+from AoE2ScenarioParser.datasets.trigger_lists.object_attribute import ObjectAttribute
 from AoE2ScenarioParser.datasets.units import UnitInfo
 
 type ObjectTable = Mapping[str, tuple[type[InfoDatasetBase], str]]
+
+# Collision size and clearance for carts and cogs in the scenario.
+TRADER_SIZE = 0.01
+TRADER_UNITS: tuple[int, ...] = tuple(
+    UnitInfo[name].ID for name in ("TRADE_CART_EMPTY", "TRADE_CART_FULL", "TRADE_COG")
+)
+TRADER_ATTRIBUTES: tuple[ObjectAttribute, ...] = (
+    ObjectAttribute.UNIT_SIZE_X,
+    ObjectAttribute.UNIT_SIZE_Y,
+    ObjectAttribute.CLEARANCE_SIZE_X,
+    ObjectAttribute.CLEARANCE_SIZE_Y,
+)
 
 OBJECTS: dict[str, tuple[type[InfoDatasetBase], str]] = {
     "king": (UnitInfo, "KING"),

@@ -311,6 +311,26 @@ void ancientGrant(int player = 1, int civ = 0) {
     }
 }
 
+// Small traders have room at touching markets and docks. Set the raiders' configured accuracy.
+void ancientFitTraders(int player = 1) {
+    float size = 0.01 * cTraderSize100;
+    for (trader = 0; < cTraderUnits) {
+        for (attribute = 0; < cTraderAttributes) {
+            xsEffectAmount(cSetAttribute, traderUnit(trader), traderAttribute(attribute), size, player);
+        }
+    }
+    for (medium = 1; <= cRaiderMedia) {
+        int accuracy = raiderAccuracy(medium);
+        if (accuracy > 0) {
+            for (member = 0; < cRaiderLineSize) {
+                int unit = raiderLine(medium * cRaiderLineSize + member);
+                // The value parameter is a float. DE does not promote an int argument.
+                if (unit > 0) xsEffectAmount(cSetAttribute, unit, cAccuracyPercent, 1.0 * accuracy, player);
+            }
+        }
+    }
+}
+
 // Nothing can play the enemy: the game stops and says why, and its native triggers take the
 // wave and lives lines off the screen.
 void ancientStop(string reason = "") {
@@ -343,6 +363,8 @@ void ancientInitialize() {
             int civilization = xsGetPlayerCivilization(player);
             laneSet(player, fKings, civKings(civilization));
             laneSet(player, fOwned, civOwned(civilization));
+            // Before the lane's setup sends its starting traders off.
+            ancientFitTraders(player);
             ancientShowLives(player);
             participants = participants + 1;
             if (chooser == 0) chooser = player;

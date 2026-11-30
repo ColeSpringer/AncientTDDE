@@ -24,6 +24,7 @@ type EffectName = Literal[
     "create_object",
     "task_object",
     "modify_attribute",
+    "modify_object_attribute",
     "disable_unit_attackable",
     "disable_object_deletion",
     "change_object_stance",
